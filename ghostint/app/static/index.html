@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="referrer" content="no-referrer">
+<title>Ghostint</title>
+<link rel="icon" href="/static/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" href="/static/favicon.png">
+<link rel="apple-touch-icon" href="/static/favicon.png">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<noscript>O Ghostint precisa de JavaScript para funcionar.</noscript>
+<div class="shell" id="shell">
+  <aside class="side" id="side" aria-label="Menu principal">
+    <div class="brand">
+      <img src="/static/logo.png" alt="" width="36" height="36">
+      <div><b>GHOSTINT</b><span>THREAT INTELLIGENCE</span></div>
+    </div>
+    <nav id="nav"></nav>
+    <p class="side-foot">Dados e histórico ficam só neste computador.</p>
+  </aside>
+  <div class="scrim" id="scrim" hidden></div>
+
+  <div class="main">
+    <header class="topbar">
+      <button class="icon-btn menu-btn" id="menuBtn" aria-label="Abrir menu" aria-expanded="false" aria-controls="side"></button>
+      <div class="brand brand-m"><img src="/static/logo.png" alt="" width="30" height="30"><div><b>GHOSTINT</b><span>THREAT INTELLIGENCE</span></div></div>
+      <h1 class="page-title" id="pageTitle">Investigação</h1>
+      <span class="grow"></span>
+      <span class="status" id="status"><i></i><span>VERIFICANDO</span></span>
+      <a class="icon-btn" href="#/sources" id="gear" aria-label="Fontes e configuração" title="Fontes e configuração"></a>
+    </header>
+    <main id="page" tabindex="-1"></main>
+  </div>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>

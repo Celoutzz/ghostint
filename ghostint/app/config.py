@@ -1,10 +1,12 @@
 """Configuração lida do ambiente / arquivo .env (relida a cada acesso)."""
 import os
+import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
 
-BASE_DIR = Path(__file__).resolve().parent.parent
+# Empacotado (.exe): .env e data/ ficam ao lado do executável, não dentro do pacote temporário.
+BASE_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
 

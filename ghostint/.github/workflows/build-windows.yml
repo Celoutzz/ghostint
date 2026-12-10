@@ -1,0 +1,41 @@
+name: Build Ghostint.exe
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt pytest pyinstaller
+      - run: python -m pytest -q
+      - run: pyinstaller --noconfirm Ghostint.spec
+      - name: Smoke test do executável
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist\Ghostint.exe -PassThru -WindowStyle Hidden
+          $ok = $false
+          foreach ($i in 1..30) {
+            Start-Sleep -Seconds 1
+            try { $r = Invoke-WebRequest http://127.0.0.1:8000/api/stats -UseBasicParsing; if ($r.StatusCode -eq 200) { $ok = $true; break } } catch {}
+          }
+          Stop-Process -Id $p.Id -Force
+          if (-not $ok) { throw "Ghostint.exe nao respondeu" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ghostint-windows
+          path: dist/Ghostint.exe
+      - name: Publicar na Release (quando for tag)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/Ghostint.exe

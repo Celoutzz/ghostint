@@ -118,3 +118,18 @@ python -m pytest
 ## Roadmap
 
 Grafo de relacionamento entre IOCs · exportar blocklist/regras · relatório em PDF · Shodan/Censys como fontes · camada de IA (acima).
+
+## Uso diário sem Python: Ghostint.exe
+
+Um arquivo só, duplo clique:
+
+- Abre o servidor local (somente 127.0.0.1) e o navegador sozinho. Se já estiver rodando, só reabre a página.
+- Na primeira execução cria `.env` e a pasta `data/` ao lado do `.exe` (suas chaves e seu histórico ficam com você, nunca dentro do programa).
+- Se a porta 8000 estiver ocupada, usa a próxima livre.
+
+Como gerar:
+
+1. **GitHub Actions (recomendado):** Actions → "Build Ghostint.exe" → Run workflow, e baixe `Ghostint-windows` em Artifacts. Ao criar uma tag `v1.0`, o `.exe` vai para Releases automaticamente. O workflow roda os testes e um teste de fumaça do executável antes de publicar.
+2. **Local no Windows:** instale Python só para construir e rode `build_exe.bat`. O resultado fica em `dist\Ghostint.exe`.
+
+Aviso: o Windows SmartScreen pode alertar por o executável não ser assinado. Para amigos, prefira que construam a partir do código ou confirmem o hash da Release. Cada pessoa usa as próprias chaves de API.

@@ -20,4 +20,4 @@ Se o Windows avisar "O Windows protegeu seu computador", clique em **Mais inform
 - **Nunca compartilhe seu `.env`**, ele contém suas chaves.
 
 
-Atualmente na versão V1.5, com V2.0 em desenvolvimento/BETA. 
+Atualmente na versão V1.7, com V2.0 em desenvolvimento/BETA. 

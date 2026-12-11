@@ -8,7 +8,10 @@ Segurança:
 Nenhum dado de IOC é enviado: são apenas GETs de feeds públicos, feitos quando você abre o painel.
 """
 import asyncio
+import hashlib
 import re
+from html.parser import HTMLParser
+from urllib.parse import urljoin, urlparse
 import time
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -17,6 +20,7 @@ from typing import Optional
 import httpx
 from defusedxml import ElementTree as ET
 
+from .extract import extract_iocs
 from .providers.base import iso
 
 SOURCES = [
@@ -27,6 +31,12 @@ SOURCES = [
     ("The Record", "https://therecord.media/feed"),
     ("CISA Advisories", "https://www.cisa.gov/cybersecurity-advisories/all.xml"),
 ]
+# Hosts de onde o Ghostint aceita ler um artigo (os mesmos veículos dos feeds). O usuário nunca informa a URL:
+# ele só escolhe um item da lista já carregada, então não há SSRF.
+ARTICLE_HOSTS = ("bleepingcomputer.com", "thehackernews.com", "krebsonsecurity.com", "securityweek.com", "therecord.media", "cisa.gov")
+MAX_ARTICLE = 1_500_000
+ARTICLE_TTL = 3600
+_articles: dict = {}
 MAX_BYTES = 2_500_000
 TTL = 30 * 60
 MIN_REFRESH = 60
@@ -109,7 +119,7 @@ def parse(xml: bytes, source: str) -> list:
             continue
         date = _date(f.get("pubDate") or f.get("published") or f.get("updated") or f.get("date"))
         key, label = classify(title, desc)
-        items.append({"title": title, "summary": desc, "link": link, "date": date, "source": source,
+        items.append({"id": hashlib.sha1(link.encode()).hexdigest()[:12], "iocs": extract_iocs(f"{title}. {desc}"), "title": title, "summary": desc, "link": link, "date": date, "source": source,
                       "category": key, "category_label": label, "relevant": relevant(title, desc)})
     return items
 
@@ -178,3 +188,79 @@ async def get_news(client_factory, refresh: bool = False) -> dict:
     else:  # tudo falhou: mantém o último resultado bom e avisa
         return {**_cache["data"], "cached": True, "stale": True, "sources": data["sources"]}
     return {**data, "cached": False}
+
+
+class _Text(HTMLParser):
+    """Extrai só o texto visível de um HTML (sem script/style). Não executa nem baixa nada."""
+    SKIP = {"script", "style", "noscript", "template", "svg", "iframe"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts, self._skip = [], 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.SKIP:
+            self._skip += 1
+
+    def handle_endtag(self, tag):
+        if tag in self.SKIP and self._skip:
+            self._skip -= 1
+        if tag in ("p", "li", "br", "div", "h1", "h2", "h3", "pre", "code"):
+            self.parts.append("\n")
+
+    def handle_data(self, data):
+        if not self._skip:
+            self.parts.append(data)
+
+
+def _allowed_host(host: str) -> bool:
+    host = (host or "").lower().rstrip(".")
+    return any(host == d or host.endswith("." + d) for d in ARTICLE_HOSTS)
+
+
+async def _fetch_article(url: str) -> str:
+    """GET com redirecionamento manual: toda URL (inclusive redirecionada) precisa ser https e de um veículo permitido."""
+    async with httpx.AsyncClient(timeout=15, follow_redirects=False, headers={"User-Agent": "Ghostint/4.0 (article reader)"}) as c:
+        for _ in range(4):
+            p = urlparse(url)
+            if p.scheme != "https" or not _allowed_host(p.hostname or ""):
+                raise ValueError("O artigo redireciona para fora dos veículos permitidos.")
+            async with c.stream("GET", url) as r:
+                if r.status_code in (301, 302, 303, 307, 308):
+                    url = urljoin(url, r.headers.get("location", ""))
+                    continue
+                if r.status_code != 200:
+                    raise ValueError(f"HTTP {r.status_code}")
+                if "html" not in r.headers.get("content-type", "").lower():
+                    raise ValueError("O link não é uma página HTML.")
+                buf = bytearray()
+                async for chunk in r.aiter_bytes():
+                    buf += chunk
+                    if len(buf) > MAX_ARTICLE:
+                        break
+                enc = r.encoding or "utf-8"
+            break
+        else:
+            raise ValueError("Redirecionamentos demais.")
+    return bytes(buf).decode(enc, errors="replace")
+
+
+async def article_iocs(item_id: str) -> dict:
+    """IOCs citados no corpo de uma notícia da lista atual. Contata apenas o veículo, nunca o IOC."""
+    data = _cache["data"]
+    item = next((i for i in (data or {}).get("items", []) if i["id"] == item_id), None)
+    if not item:
+        raise KeyError("Notícia não encontrada. Atualize o painel e tente de novo.")
+    hit = _articles.get(item_id)
+    if hit and time.monotonic() - hit[0] < ARTICLE_TTL:
+        return hit[1]
+    html = await _fetch_article(item["link"])
+    p = _Text()
+    p.feed(html)
+    text = _WS.sub(" ", " ".join(p.parts).replace("\n", " \n "))
+    res = {"id": item_id, "title": item["title"], "link": item["link"], "source": item["source"],
+           "chars": len(text), "iocs": extract_iocs(text, ARTICLE_HOSTS)}
+    _articles[item_id] = (time.monotonic(), res)
+    if len(_articles) > 60:
+        _articles.pop(next(iter(_articles)))
+    return res

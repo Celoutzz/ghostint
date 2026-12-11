@@ -100,11 +100,11 @@ def test_ticket_without_facts_says_no_traces_and_low_closes_alert():
     assert "não há vestígios" in txt
 
 
-def test_ticket_low_risk_mentions_closing_and_limit():
+def test_ticket_low_risk_states_limit_without_telling_to_close():
     f = [fact("discovery", "0 malicioso entre 70 engines.", "VirusTotal", "2026-12-08")]
     _, r = full("8.8.4.4", [R("VirusTotal", risk=0, verdict="clean", facts=f)])
     txt = ticket.build(r, NOW)
-    assert "encerrado" in txt and "não prova" in txt and "risco calculado foi 0 de 100" in txt
+    assert "não prova" in txt and "cabe ao analista" in txt and "encerrado" not in txt and "risco calculado foi 0 de 100" in txt
 
 
 # ----------------------------------------------------------------- grafo
@@ -158,3 +158,36 @@ def test_confidence_drops_with_conflict_and_missing_sources():
     assert r2["briefing"]["assessment"]["confidence"] == "alta"
     _, r3 = full("evil.test", [R("VirusTotal", status="not_found")])
     assert r3["briefing"]["assessment"]["confidence"] == "sem dados"
+
+
+# ----------------------------------------------------------------- sem vereditos
+FORBIDDEN = ("bloque", "encerr", "isole", "isolar", "conter ", "tratar como", "recomenda", "abrir inciden", "falso positivo",
+             "priorit", "deve ser", "descart", "confirmado", "escal")
+
+
+def _texts(r):
+    b = r["briefing"]
+    out = [b["assessment"]["recommendation"], r["recommendation"], ticket.build(r, NOW), b["topics_text"], *b["executive_summary"],
+           *b["executive_summary_safe"]]
+    for s in b["sections"]:
+        out += [h["text"] for h in s["hypotheses"]] + [s["subtitle"], s.get("empty_note") or ""]
+    for st in b["next_steps"]:
+        out += [st["title"], st["detail"]]
+    out += [h["text"] for h in b["assessment"].get("historical", {}).get("items", [])]
+    return out
+
+
+def test_no_verdict_language_at_any_level_or_ioc_type():
+    cases = []
+    for ioc, risk, verdict in (("8.8.4.4", 95, "malicious"), ("8.8.4.4", 65, "malicious"), ("8.8.4.4", 35, "suspicious"),
+                               ("8.8.4.4", 0, "clean"), ("evil.test", 90, "malicious"), ("http://203.0.113.9/dl/a.exe", 80, "malicious"),
+                               ("d41d8cd98f00b204e9800998ecf8427e", 90, "malicious")):
+        f = [fact("discovery", "texto de fonte", "VirusTotal", "2026-12-08")]
+        cases.append(full(ioc, [R("VirusTotal", risk=risk, verdict=verdict, facts=f), R("AbuseIPDB", risk=0, verdict="clean")]))
+        cases.append(full(ioc, [R("VirusTotal", risk=risk, verdict=verdict, facts=f), R("ThreatFox", risk=risk, verdict=verdict)]))
+    cases.append(full("8.8.8.8", [R("GreyNoise", risk=0, verdict="benign", benign=True, data={"riot": True, "name": "Google Public DNS"})]))
+    cases.append(full("8.8.4.4", []))
+    for _, r in cases:
+        for t in _texts(r):
+            low = t.lower()
+            assert not any(w in low for w in FORBIDDEN), t

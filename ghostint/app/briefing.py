@@ -85,25 +85,24 @@ def _rules(ctx: dict) -> list:
     if len(mal_src) >= 2:
         nomes = " e ".join([", ".join(mal_src[:-1]), mal_src[-1]]) if len(mal_src) > 2 else " e ".join(mal_src)
         add("discovery", f"{len(mal_src)} fontes independentes, {nomes}, classificam o IOC como malicioso, "
-                         "o que reduz a chance de falso positivo.", mal_src, "alta")
+                         "então há convergência entre fontes.", mal_src, "alta")
     elif len(mal_src) == 1 and clean_src:
-        add("discovery", f"Só {mal_src[0]} sinaliza o IOC e {', '.join(clean_src)} não confirma, então valide em uma segunda fonte "
-                         "antes de bloquear.", mal_src + clean_src, "média")
+        add("discovery", f"Só {mal_src[0]} sinaliza o IOC e {', '.join(clean_src)} não reporta o mesmo, então há divergência entre fontes.", mal_src + clean_src, "média")
 
     # --- IP
     if t == "ip":
         if gn.get("noise") and not gn.get("riot"):
-            add("discovery", "O IP varre a internet em massa, o que sugere atividade automatizada e não um ataque direcionado.",
+            add("discovery", "O IP aparece varrendo a internet em massa, comportamento compatível com atividade automatizada.",
                 ["GreyNoise"] + (["AbuseIPDB"] if ab.get("reports") else []), "média")
         if gn.get("riot"):
-            add("discovery", f"O IP pertence a {gn.get('name') or 'um serviço legítimo conhecido'}, então o alerta tende a ser "
-                             "tráfego legítimo, mas confirme porta e volume.", ["GreyNoise"], "média")
+            add("discovery", f"O GreyNoise associa o IP a {gn.get('name') or 'um serviço conhecido da internet'}, o que é compatível com tráfego "
+                             "comum desse serviço.", ["GreyNoise"], "média")
         ut = (ab.get("usage_type") or "").lower()
         if ut and any(h in ut for h in HOSTING_HINTS):
             add("infrastructure", "O IP é de infraestrutura compartilhada, então a reputação pode refletir outro cliente do mesmo provedor.",
                 ["AbuseIPDB"], "média")
         if ab.get("is_tor"):
-            add("infrastructure", "O IP é nó de saída Tor, então a origem real do ator não é identificável.", ["AbuseIPDB"], "alta")
+            add("infrastructure", "O IP é nó de saída Tor, então a origem real do tráfego não é identificável por este dado.", ["AbuseIPDB"], "alta")
 
     # --- domínio / URL
     if t in ("domain", "url"):
@@ -111,14 +110,14 @@ def _rules(ctx: dict) -> list:
         flagged = bool(mal_src) or (vt.get("sus") or 0) > 0
         if age is not None and age <= 30:
             if flagged:
-                add("infrastructure", f"Domínio registrado há {dias(age)} e já com sinais de maldade, perfil compatível com "
-                                      "infraestrutura descartável.", ["VirusTotal"] + mal_src, "média")
+                add("infrastructure", f"Domínio registrado há {dias(age)} e já com sinais reportados. Domínios recentes aparecem em campanhas, "
+                                      "mas também em serviços legítimos novos.", ["VirusTotal"] + mal_src, "média")
             else:
                 add("infrastructure", f"Domínio com apenas {dias(age)} e sem detecções, então a falta de detecção vale pouco.",
                     ["VirusTotal"], "baixa")
         if uscan.get("brands") and (uscan.get("malicious") or mal_src):
             add("threat", f"O urlscan.io viu referência às marcas {', '.join(uscan['brands'][:3])} numa página suspeita, "
-                          "o que pode indicar phishing que imita a marca.", ["urlscan.io"] + mal_src, "baixa")
+                          "e a referência a marcas pode ser legítima ou de imitação, o que só a análise da página esclarece.", ["urlscan.io"] + mal_src, "baixa")
 
     if t == "url":
         u = urlparse(ctx["ioc"])
@@ -129,14 +128,13 @@ def _rules(ctx: dict) -> list:
         except ValueError:
             pass
         if u.path.lower().endswith(RISKY_EXT):
-            add("discovery", f"O caminho termina em {u.path.lower().rsplit('.', 1)[-1]}, o que indica arquivo executável ou compactado, "
-                             "então investigue o hash se houve download.", ["análise local da URL"], "baixa")
+            add("discovery", f"O caminho termina em {u.path.lower().rsplit('.', 1)[-1]}, extensão associada a arquivo executável ou compactado.", ["análise local da URL"], "baixa")
 
     # --- hash
     if t == "hash":
         age = _days_since(vt.get("first_submission"), now) if vt.get("first_submission") else None
         if age is not None and age <= 7 and (vt.get("mal") or 0) <= 5:
-            add("history", f"Amostra vista há {dias(age)} e com poucas detecções, e amostras novas costumam estar à frente das assinaturas.",
+            add("history", f"Amostra vista há {dias(age)} e com poucas detecções, e amostras muito recentes ainda podem não ter assinaturas das engines.",
                 ["VirusTotal"], "média")
 
     # --- atividade recente x dormente
@@ -146,7 +144,7 @@ def _rules(ctx: dict) -> list:
         age = _days_since(latest, now)
         basis = sorted({p for a, p in acts if a == latest})
         if age is not None and age <= 7:
-            add("history", f"Última atividade em {data_extenso(latest)}, há {dias(age)}, o que sugere indicador ainda em uso.", basis, "média")
+            add("history", f"Última atividade em {data_extenso(latest)}, há {dias(age)}, o que é compatível com indicador ainda ativo.", basis, "média")
         elif age is not None and age > 180:
             add("history", f"Última atividade em {data_extenso(latest)}, há {dias(age)}, e o indicador pode estar inativo ou reaproveitado.",
                 basis, "baixa")
@@ -239,14 +237,9 @@ def _next_steps(ioc, ctx: dict, score: dict, results: list) -> list:
                       "links": links or [], "queries": queries or []})
 
     hunt_pri = "alta" if hot else ("média" if level == "medium" else "baixa")
-    add("Procurar o IOC nos seus logs (últimos 30 dias)",
-        "Descubra quais hosts, usuários ou contas interagiram com o indicador e quando foi a primeira e a última vez. "
+    add("Verificar se o IOC aparece nos seus logs (últimos 30 dias)",
+        "Consultas prontas para ver quais hosts, usuários ou contas interagiram com o indicador e quando. "
         "Adapte os nomes de tabela ao que você ingere.", hunt_pri, queries=_hunt_queries(ioc, t), kind="caçar")
-
-    if hot:
-        add("Conter após validar o contexto",
-            "Bloqueie o IOC (firewall/proxy/DNS e gestão de IOC do EDR) e isole os hosts que apareceram na busca acima. "
-            "Registre quem aprovou e quando.", "alta", kind="conter")
 
     ip = ioc.value
     if t == "ip":
@@ -283,7 +276,7 @@ def _next_steps(ioc, ctx: dict, score: dict, results: list) -> list:
             "Verifique se existem regras de detecção para as técnicas listadas e use-as para procurar atividade correlata no host.",
             "média", kind="detecção")
     if ctx["hyps_by_text"].get("single"):
-        add("Validar a detecção isolada", "Apenas uma fonte sinaliza o IOC. Confirme manualmente em outra fonte antes de bloquear.",
+        add("Comparar com outra fonte", "Apenas uma fonte sinaliza o IOC. Consultar outra fonte permite comparar os resultados.",
             "alta", kind="validar")
 
     unavailable = [r for r in results if r.status in ("no_key", "error")]
@@ -293,11 +286,11 @@ def _next_steps(ioc, ctx: dict, score: dict, results: list) -> list:
             kind="configurar")
 
     if level in ("low", "unknown"):
-        add("Encerrar só com justificativa registrada",
-            "Se o contexto do alerta (usuário, host, horário, volume) for consistente com atividade legítima, registre a justificativa e as "
-            "fontes consultadas. Se o indicador for recente, reconsulte em 24 a 48 horas.", "média", kind="documentar")
+        add("Registrar a análise",
+            "Anote as fontes consultadas, o contexto do alerta (usuário, host, horário, volume) e a conclusão do analista. "
+            "Reputações mudam, então uma nova consulta mais tarde pode trazer dados diferentes.", "média", kind="documentar")
     add("Anexar o briefing ao ticket",
-        "Exporte o relatório (.md): ele leva fatos com fonte e data, hipóteses rotuladas e o resumo executivo.", "baixa", kind="documentar")
+        "O relatório (.md) leva fatos com fonte e data, hipóteses rotuladas e o resumo executivo.", "baixa", kind="documentar")
 
     order = {"alta": 0, "média": 1, "baixa": 2}
     steps.sort(key=lambda s: order[s["priority"]])
@@ -337,7 +330,7 @@ def _fact_line(f: dict, with_link: bool = False) -> str:
 def _summary(ioc_text: str, ioc, now, ok, score, conf, key_facts, nh, extra_limits, safe_text) -> list:
     names = ", ".join(r.provider for r in ok) or "nenhuma fonte com dados"
     paras = [f"O IOC {ioc_text} ({ioc.type}) foi consultado em {br_now(now)}. Fontes com dados: {names}."]
-    paras.append("Risco calculado: " + ("sem dados suficientes" if score["score"] is None else f"{score['score']}/100 ({LEVEL_PT[score['level']]})")
+    paras.append("Reputação agregada nas fontes: " + ("sem dados suficientes" if score["score"] is None else f"{score['score']}/100 ({LEVEL_PT[score['level']]})")
                  + f", confiança {conf}.")
     if key_facts:
         paras.append("Fatos principais, cada um com fonte e data:")
@@ -484,7 +477,7 @@ def build(ioc, results: list, score: dict, defanged: str, now: datetime = None) 
     has_dates = any(f.get("date") for fs in by_section.values() for f in fs)
     conf, conf_factors = _confidence(used, ok, score, mal_src, clean_src, has_dates)
     if score["level"] in ("low", "unknown") and historical["relevant"]:
-        hyps.append({"section": "history", "text": "A reputação atual é baixa, mas há registros históricos relevantes, então revise antes de encerrar o alerta.",
+        hyps.append({"section": "history", "text": "A reputação atual é baixa, mas há registros históricos relevantes nas fontes.",
                      "basis": sorted({x["source"] for x in historical["items"]}), "confidence": "média"})
         sec_h = next(s_ for s_ in sections if s_["key"] == "history")
         sec_h["hypotheses"].append({k: v for k, v in hyps[-1].items() if k != "section"})

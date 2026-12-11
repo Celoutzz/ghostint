@@ -58,7 +58,7 @@ def test_single_source_malicious_hypothesis_is_labeled_with_basis():
     _, b = make("8.8.4.4", [R("VirusTotal", risk=60, verdict="malicious"), R("AbuseIPDB", risk=0, verdict="clean"), R("GreyNoise", risk=None, verdict="unknown")])
     hs = sec(b, "discovery")["hypotheses"]
     assert len(hs) == 1 and hs[0]["confidence"] == "média" and set(hs[0]["basis"]) == {"VirusTotal", "AbuseIPDB"}
-    assert any("Validar a detecção isolada" in s["title"] for s in b["next_steps"])
+    assert any("Comparar com outra fonte" in s["title"] for s in b["next_steps"])
 
 
 def test_convergence_hypothesis():
@@ -70,7 +70,7 @@ def test_convergence_hypothesis():
 def test_ip_noise_riot_hosting_tor():
     _, b = make("8.8.4.4", [R("GreyNoise", risk=35, verdict="noise", data={"noise": True, "riot": False}),
                             R("AbuseIPDB", risk=30, verdict="suspicious", data={"reports": 40, "usage_type": "Data Center/Web Hosting/Transit", "is_tor": True})])
-    assert any("varre a internet" in h["text"] for h in sec(b, "discovery")["hypotheses"])
+    assert any("varrendo a internet" in h["text"] for h in sec(b, "discovery")["hypotheses"])
     inf = " ".join(h["text"] for h in sec(b, "infrastructure")["hypotheses"])
     assert "infraestrutura compartilhada" in inf and "Tor" in inf
     _, b2 = make("8.8.8.8", [R("GreyNoise", risk=0, verdict="benign", benign=True, data={"riot": True, "name": "Google Public DNS"})])

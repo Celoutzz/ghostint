@@ -1,11 +1,25 @@
 """Exportação: relatório em Markdown, resumo de uma linha (para tickets) e CSV do histórico."""
 import csv
 import io
+import re
 
 from .fmt import br
 
 LEVEL_PT = {"critical": "Crítico", "high": "Alto", "medium": "Médio", "low": "Baixo", "unknown": "Sem dados"}
 STATUS_PT = {"ok": "ok", "not_found": "sem registro", "error": "erro", "no_key": "sem chave", "skipped": "ignorada"}
+
+
+_MD = re.compile(r"([\\`*_\[\]<>!|#])")
+
+
+def _md(v) -> str:
+    """Texto vindo de fontes externas entra no .md como TEXTO: sem virar link, imagem, HTML ou título quando o arquivo
+    for aberto num visualizador de Markdown (uma imagem remota, por exemplo, avisaria quem controla o servidor)."""
+    return _MD.sub(r"\\\1", str(v if v is not None else ""))
+
+
+def _url(u) -> str:
+    return u if isinstance(u, str) and re.match(r"^https?://[^\s)<>]+$", u) else ""
 
 
 def summary_line(r: dict) -> str:
@@ -22,8 +36,8 @@ def _src(f: dict) -> str:
     bits = [f.get("source", "")]
     if f.get("date"):
         bits.append(br(f["date"]))
-    out = f"_{', '.join(b for b in bits if b)}_"
-    return f"{out} ([fonte]({f['link']}))" if f.get("link") else out
+    out = f"_{_md(', '.join(b for b in bits if b))}_"
+    return f"{out} ([fonte]({_url(f.get('link'))}))" if _url(f.get("link")) else out
 
 
 def to_markdown(r: dict) -> str:
@@ -48,74 +62,75 @@ def to_markdown(r: dict) -> str:
         lines += [f"## 1. {a_.get('title', 'Ghostint Intelligence Assessment')}", "",
                   f"- **Reputação do indicador:** {rep_}",
                   f"- **Confiança da avaliação:** {a_['confidence']} ({a_['confidence_basis']})",
-                  f"- **Recomendação:** {a_['recommendation']}"]
+                  f"- **Síntese das fontes:** {a_['recommendation']}"]
         for x in a_.get("confidence_factors", []):
-            lines.append(f"  - {'[ok]' if x['ok'] else '[atenção]'} {x['text']}")
+            lines.append(f"  - {'[ok]' if x['ok'] else '[atenção]'} {_md(x['text'])}")
         h_ = a_.get("historical") or {}
         if h_.get("items"):
             lines.append(f"- **Sinais históricos ({'relevantes' if h_['relevant'] else 'pontuais'}):**")
             for x in h_["items"]:
-                lines.append(f"  - {x['text']} _{x['source']}{', ' + br(x['date']) if x.get('date') else ''}_")
+                lines.append(f"  - {_md(x['text'])} _{_md(x['source'])}{', ' + br(x['date']) if x.get('date') else ''}_")
         else:
             lines.append("- **Sinais históricos:** nenhum registro histórico encontrado nas fontes consultadas.")
         for x in a_.get("breakdown", []):
-            lines.append(f"- Contribuição de {x['provider']}: risco {x['risk']} (peso {x['weight']})")
-        lines += ["", "**Limitações**", ""] + [f"- {x}" for x in a_["limitations"]] + [""]
+            lines.append(f"- Contribuição de {_md(x['provider'])}: risco {x['risk']} (peso {x['weight']})")
+        lines += ["", "**Limitações**", ""] + [f"- {_md(x)}" for x in a_["limitations"]] + [""]
         by = {s_["key"]: s_ for s_ in b["sections"]}
         order = ["history", "discovery", "infrastructure", "threat"]
         for i, key in enumerate(order, 2):
             sec = by[key]
-            lines += [f"## {i}. {sec['title']}", f"_{sec['subtitle']}_", ""]
+            lines += [f"## {i}. {sec['title']}", f"_{_md(sec['subtitle'])}_", ""]
             for f in sec["facts"]:
-                lines.append(f"- **[FATO]** {f['text']} — {_src(f)}")
+                lines.append(f"- **[FATO]** {_md(f['text'])} — {_src(f)}")
             for h in sec["hypotheses"]:
-                lines.append(f"- **[HIPÓTESE · confiança {h['confidence']}]** {h['text']} — _base: {', '.join(h['basis'])}_")
+                lines.append(f"- **[HIPÓTESE · confiança {h['confidence']}]** {_md(h['text'])} — _base: {_md(', '.join(h['basis']))}_")
             if sec.get("empty_note"):
-                lines.append(f"- {sec['empty_note']}")
+                lines.append(f"- {_md(sec['empty_note'])}")
             lines.append("")
             if key == "history" and b["timeline"]:
                 lines += ["### Linha do tempo (todas as fontes, horário de Brasília)", "", "| Data | Evento | Fonte |", "|---|---|---|"]
                 for e in b["timeline"]:
-                    lines.append(f"| {br(e['date'])} | {e['text'].replace('|', '/')} | {e['source']} |")
+                    lines.append(f"| {br(e['date'])} | {_md(e['text'])} | {_md(e['source'])} |")
                 lines.append("")
         g = r.get("graph") or {}
         if g.get("edges"):
             names = {n["id"]: n["label"] for n in g["nodes"]}
             lines += ["## Relações entre indicadores", "", "| De | Relação | Para | Fonte | Data |", "|---|---|---|---|---|"]
             for e in g["edges"]:
-                lines.append(f"| {names.get(e['a'], e['a'])} | {e['label']} | {names.get(e['b'], e['b'])} | {', '.join(e['sources'])} | {br(e.get('date') or '')} |")
+                lines.append(f"| {_md(names.get(e['a'], e['a']))} | {_md(e['label'])} | {_md(names.get(e['b'], e['b']))} | {_md(', '.join(e['sources']))} | {br(e.get('date') or '')} |")
             lines.append("")
-        lines += ["## Suggested Next Steps", ""]
+        lines += ["## Investigation Paths", ""]
         for st in b["next_steps"]:
-            lines.append(f"- **[{st['priority']}] {st['title']}** — {st['detail']}")
+            lines.append(f"- **{_md(st['title'])}** — {_md(st['detail'])}")
             for l in st.get("links", []):
-                lines.append(f"  - [{l['label']}]({l['url']})")
+                if _url(l.get("url")):
+                    lines.append(f"  - [{_md(l['label'])}]({l['url']})")
             for q in st.get("queries", []):
                 lines += ["", f"  _{q['label']}_", "", f"  ```{'kusto' if q['language'] == 'KQL' else ''}"] + \
                          [f"  {ln}" for ln in q["text"].splitlines()] + ["  ```"]
         lines += ["", "## Resumo executivo", ""] + [p_ + "\n" for p_ in b.get("executive_summary_safe") or b["executive_summary"]]
     else:
-        lines += [f"- **Recomendação:** {r['recommendation']}", ""]
+        lines += [f"- **Síntese das fontes:** {r['recommendation']}", ""]
 
     lines += ["## Dados originais por fonte", ""]
     for p in r["providers"]:
         if p["status"] == "skipped":
             continue
-        head = f"### {p['provider']} — {p.get('verdict') or STATUS_PT.get(p['status'], p['status'])}"
+        head = f"### {_md(p['provider'])} — {_md(p.get('verdict') or STATUS_PT.get(p['status'], p['status']))}"
         if p.get("risk") is not None:
             head += f" (risco {p['risk']})"
         lines += [head, ""]
         if p.get("error"):
-            lines.append(f"- Erro: {p['error']}")
+            lines.append(f"- Erro: {_md(p['error'])}")
         for k, v in (p.get("summary") or {}).items():
-            lines.append(f"- {k}: {v}")
-        if p.get("link"):
+            lines.append(f"- {_md(k)}: {_md(v)}")
+        if _url(p.get("link")):
             lines.append(f"- [Abrir na fonte]({p['link']})")
         lines.append("")
     if r.get("mitre"):
         lines += ["## MITRE ATT&CK", ""]
         for t in r["mitre"]:
-            lines.append(f"- {t.get('tactic') or 'tática n/d'} ({t.get('tactic_id') or '-'}): {t['id']} — {t.get('name')}")
+            lines.append(f"- {t.get('tactic') or 'tática n/d'} ({t.get('tactic_id') or '-'}): {_md(t['id'])} — {_md(t.get('name'))}")
         lines.append("")
     if r.get("resolved"):
         lines += ["## IPs associados", ""] + [f"- `{ip.replace('.', '[.]')}`" for ip in r["resolved"]] + [""]

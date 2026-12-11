@@ -4,16 +4,17 @@ import logging
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import urlparse
 
-from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse, Response
+from fastapi import FastAPI, HTTPException, Path as PathParam, Query
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel, Field
 
 import httpx
 
-from . import cves as cves_mod, db, enrich as enrich_mod, feeds, reports
+from . import cves as cves_mod, db, enrich as enrich_mod, extract, feeds, reports
 from .config import settings
 from .ioc import parse_ioc
 from .providers.urlscan import API as URLSCAN_API, UUID_RE, report_url, screenshot_url
@@ -28,15 +29,34 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="Ghostint", version="3.0.0", lifespan=lifespan)
+# Sem /docs, /redoc nem /openapi.json: a UI não os usa e não há motivo para listar a API.
+app = FastAPI(title="Ghostint", version="5.1.0", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 # --- endurecimento: o Ghostint é local, então só aceita Host local (bloqueia DNS rebinding) e não deixa a UI ser
 # embutida, indexada ou carregar nada fora da própria origem (exceto screenshots do urlscan.io).
-_hosts = {"127.0.0.1", "localhost", "[::1]", "::1", "testserver", settings.host}
+_hosts = {"127.0.0.1", "localhost", "[::1]", "::1", settings.host}
 _hosts |= {h.strip() for h in os.environ.get("GHOSTINT_ALLOWED_HOSTS", "").split(",") if h.strip()}
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=sorted(h for h in _hosts if h and h != "0.0.0.0"))
 
 CSP = ("default-src 'self'; img-src 'self' https://urlscan.io data:; style-src 'self'; script-src 'self'; "
        "connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+
+
+_SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+
+
+@app.middleware("http")
+async def csrf_guard(request, call_next):
+    """Barra requisições que MUDAM algo (POST/DELETE) vindas de outra origem, inclusive de outra porta em localhost.
+
+    Sem isso, uma página qualquer aberta no seu navegador poderia disparar consultas (gastando sua cota) ou
+    pedir varreduras ao urlscan.io em seu nome. A UI do Ghostint sempre envia Origin igual ao Host.
+    """
+    if request.method not in _SAFE_METHODS:
+        origin, site = request.headers.get("origin"), request.headers.get("sec-fetch-site")
+        host = request.headers.get("host", "").lower()
+        if (site and site not in ("same-origin", "none")) or (origin and urlparse(origin).netloc.lower() != host):
+            return JSONResponse({"detail": "Origem não permitida."}, status_code=403)
+    return await call_next(request)
 
 
 @app.middleware("http")
@@ -163,6 +183,29 @@ async def news(refresh: bool = False):
     except Exception:
         log.exception("falha no feed de notícias")
         raise HTTPException(502, "Não consegui carregar os feeds agora.")
+
+
+@app.get("/api/news/{item_id}/iocs")
+async def news_iocs(item_id: str = PathParam(pattern=r"^[0-9a-f]{12}$")):
+    """Lê o artigo (só dos veículos dos feeds) e lista os IOCs citados. Nada é consultado nas fontes de reputação."""
+    if not settings.enable_feeds:
+        raise HTTPException(404, "Feeds desativados (ENABLE_FEEDS=false no .env).")
+    try:
+        return await feeds.article_iocs(item_id)
+    except KeyError as e:
+        raise HTTPException(404, str(e.args[0]))
+    except (httpx.HTTPError, ValueError) as e:
+        raise HTTPException(502, f"Não consegui ler o artigo: {e}" if isinstance(e, ValueError) else "Não consegui falar com o veículo.")
+
+
+class ExtractRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=extract.MAX_TEXT)
+
+
+@app.post("/api/extract")
+def extract_from_text(req: ExtractRequest):
+    """Extrai IOCs de um texto colado. 100% local, não consulta nada."""
+    return {"iocs": extract.extract_iocs(req.text)}
 
 
 @app.get("/api/cves")

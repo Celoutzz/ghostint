@@ -80,7 +80,7 @@ def test_exports_and_delete(client):
     md = client.get(f"/api/history/{r['id']}/export?format=md")
     assert "Ghostint — briefing de IOC" in md.text and "T1059" in md.text
     assert "**[FATO]** 9 engines marcaram como malicioso. — _VirusTotal, 01-12-2026_" in md.text
-    assert "## 5. Threat & Campaign Correlation" in md.text and "Sem vestígios" in md.text and "## Suggested Next Steps" in md.text
+    assert "## 5. Threat & Campaign Correlation" in md.text and "Sem vestígios" in md.text and "## Investigation Paths" in md.text
     assert client.get(f"/api/history/{r['id']}/export?format=json").json()["ioc"] == "example.com"
     csv = client.get("/api/history.csv").text
     assert "example.com" in csv
@@ -186,3 +186,34 @@ def test_result_has_graph_and_ticket(client):
     assert r["graph"]["root"] == "domain:example.com" and r["graph"]["nodes"]
     assert r["summary_text"].startswith("Em ") and "—" not in r["summary_text"]
     assert "executive_summary_safe" in r["briefing"] and "topics_text" in r["briefing"]
+
+
+# ----------------------------------------------------------------- endurecimento
+def test_cross_origin_writes_are_blocked_but_same_origin_works(client):
+    body = {"ioc": "8.8.4.4"}
+    assert client.post("/api/enrich", json=body, headers={"Origin": "https://evil.example"}).status_code == 403
+    assert client.post("/api/enrich", json=body, headers={"Origin": "http://localhost:3000", "Host": "localhost:8000"}).status_code == 403  # outra porta
+    assert client.post("/api/enrich", json=body, headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
+    assert client.post("/api/enrich", json=body, headers={"Origin": "null"}).status_code == 403
+    assert client.delete("/api/history/1", headers={"Origin": "https://evil.example"}).status_code == 403
+    ok = client.post("/api/enrich", json=body, headers={"Origin": "http://testserver", "Sec-Fetch-Site": "same-origin"})
+    assert ok.status_code == 200
+    assert client.get("/api/stats", headers={"Origin": "https://evil.example"}).status_code == 200  # leitura segue o SOP, sem CORS
+
+
+def test_api_docs_are_not_exposed_and_text_plain_bodies_are_rejected(client):
+    for p in ("/docs", "/redoc", "/openapi.json"):
+        assert client.get(p).status_code == 404
+    assert client.post("/api/extract", content='{"text":"x.top"}', headers={"Content-Type": "text/plain"}).status_code == 422
+
+
+def test_markdown_export_neutralizes_third_party_markup(client):
+    from app import reports
+    r = {"score": 90, "level": "high", "defanged": "evil[.]test", "type": "domain", "created_at": "2026-12-08T10:00:00Z",
+         "recommendation": "x", "providers": [{"provider": "Src", "status": "ok", "summary": {"Título": "![t](http://attacker.test/p.png) [click](javascript:alert(1)) <img src=x onerror=1>"}}],
+         "briefing": None}
+    md = reports.to_markdown(r)
+    import re
+    assert not re.search(r"(?<!\\)!\[", md) and not re.search(r"(?<!\\)<img", md) and not re.search(r"(?<!\\)\[click\]", md)
+    assert "\\!\\[t\\]" in md
+    assert reports._url("javascript:alert(1)") == "" and reports._url("https://ok.test/a") == "https://ok.test/a"

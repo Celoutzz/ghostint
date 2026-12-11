@@ -3,13 +3,14 @@
    Sem bibliotecas externas e sem atributos style inline (a CSP bloqueia); estilos dinâmicos usam a CSSOM. */
 
 const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const LEVEL = {critical: "Crítico", high: "Alto", medium: "Médio", low: "Baixo", unknown: "Sem dados"};
 const VERDICT_LEVEL = {critical: "Reputação crítica", high: "Reputação alta", medium: "Reputação média", low: "Reputação baixa", unknown: "Sem dados"};
 const VERDICT = {malicious: "Malicioso", suspicious: "Suspeito", noise: "Ruído de internet", clean: "Sem detecções", benign: "Benigno", unknown: "Sem opinião"};
 const STATUS = {not_found: "Sem registro", error: "Erro", no_key: "Sem chave", ok: "OK"};
 const TYPE_CODE = {ip: "IP", domain: "DN", url: "URL", hash: "#"};
 const SHOT_RE = /^https:\/\/urlscan\.io\/screenshots\/[0-9a-f-]{36}\.png$/;
-const STATE = {current: null, caps: {urlscan_submit: false, urlscan_visibility: "unlisted"}, providers: [], stats: null};
+const STATE = {current: null, caps: {urlscan_submit: false, urlscan_visibility: "unlisted"}, providers: [], stats: null, view: "summary", recentAll: false};
 
 /* ---------- utilidades ---------- */
 function h(tag, props, ...kids) {
@@ -41,6 +42,7 @@ const ICONS = {
   bug: [["path", "M8 2l1.5 2M16 2l-1.5 2M9 7h6a3 3 0 0 1 3 3v3a6 6 0 0 1-12 0v-3a3 3 0 0 1 3-3zM12 22v-9M3 10l3 1M21 10l-3 1M3 17l3-1.5M21 17l-3-1.5"]],
   doc: [["path", "M6 2h8l5 5v15H6zM14 2v5h5M9 13h7M9 17h7"]],
   refresh: [["path", "M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"]],
+  alert: [["path", "M12 3l10 18H2zM12 10v5M12 18v.5"]],
   shield: [["path", "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"], ["path", "M9 12l2 2 4-4"]],
 };
 function icon(name) {
@@ -97,6 +99,7 @@ const pill = (score, level) => h("span", {class: `pill l-${level}`}, score == nu
 /* ---------- navegação ---------- */
 const ROUTES = [
   {path: "", title: "Investigação", icon: "home", label: "Investigação", render: pageDashboard},
+  {path: "ataques", title: "Ataques recentes", icon: "alert", label: "Ataques recentes", render: pageAtaques},
   {path: "graph", title: "IOC Relationship Graph", icon: "graph", label: "Grafo de relações", render: pageGraph},
   {path: "cves", title: "Últimas CVEs", icon: "bug", label: "Últimas CVEs", render: pageCves},
   {path: "sources", title: "Fontes e APIs", icon: "db", label: "Fontes e APIs", render: pageSources},
@@ -245,8 +248,8 @@ function renderAssessment(b, n) {
       h("b", {class: hist.relevant ? "c-medium" : "c-unknown"}, hist.relevant ? "Relevantes" : hist.items.length ? "Pontuais" : "Nenhum"),
       h("small", null, `${hist.items.length} registro(s) nas fontes`))));
   if ((a.level === "low" || a.level === "unknown") && hist.relevant)
-    el.append(h("p", {class: "callout"}, h("b", null, "Atenção: "), "a reputação atual é baixa, mas há registros históricos relevantes. Revise antes de encerrar o alerta."));
-  el.append(h("dl", {class: "assess-grid"}, h("dt", null, "Recomendação"), h("dd", null, a.recommendation)));
+    el.append(h("p", {class: "callout"}, h("b", null, "Atenção: "), "a reputação atual é baixa, mas há registros históricos relevantes nas fontes."));
+  el.append(h("dl", {class: "assess-grid"}, h("dt", null, "Síntese das fontes"), h("dd", null, a.recommendation)));
   if (hist.items.length) el.append(h("div", {class: "subh"}, "Sinais históricos encontrados"),
     h("ul", {class: "plain tight"}, hist.items.map(x => h("li", null, x.text, " ", h("span", {class: "src2"}, `[${x.source}${x.date ? ", " + brDate(x.date, false) : ""}]`)))));
   if ((a.confidence_factors || []).length) el.append(h("div", {class: "subh"}, "Por que esta confiança"),
@@ -264,11 +267,11 @@ function renderTimeline(b) {
 }
 function renderSteps(b) {
   return h("section", {class: "card"},
-    h("p", {class: "eyebrow"}, "Suggested Next Steps"),
-    h("p", {class: "muted"}, "Sugestões de investigação. São recomendações, não fatos."),
+    h("p", {class: "eyebrow"}, "Investigation Paths"),
+    h("p", {class: "muted"}, "Opções de investigação. Não são recomendações nem fatos: a decisão é do analista."),
     h("div", {class: "stack"}, b.next_steps.map(st =>
       h("div", {class: "step"},
-        h("header", null, h("span", {class: `prio ${st.priority}`}, st.priority), h("h4", null, st.title)),
+        h("header", null, h("span", {class: "kind"}, st.kind), h("h4", null, st.title)),
         h("p", null, st.detail),
         st.links && st.links.length ? h("div", {class: "links"}, st.links.map(l => safeUrl(l.url) && h("a", {href: l.url, target: "_blank", rel: "noopener noreferrer"}, l.label))) : null,
         (st.queries || []).map(q => h("details", {class: "q"},
@@ -327,6 +330,47 @@ function renderBriefing(r) {
   return out;
 }
 
+function switchView(k, r) {
+  STATE.view = k;
+  const view = $("#view"); if (!view || !STATE.current) return;
+  $$(".tab").forEach(t => t.setAttribute("aria-selected", String(t.dataset.view === k)));
+  view.replaceChildren(...(k === "detail" ? renderBriefing(STATE.current) : renderSummary(STATE.current)));
+  if (r !== false) view.scrollIntoView({block: "start", behavior: "smooth"});
+}
+function miniTopic(sec, i, r, b) {
+  const el = h("section", {class: "card mini"}, h("header", null, h("span", {class: "dot", "aria-hidden": "true"}, i), h("h3", null, sec.title)));
+  const keyFacts = sec.facts.filter(f => f.key).slice(0, 2);
+  const items = [...keyFacts.map(renderFact)];
+  if (!items.length && sec.hypotheses.length) items.push(renderHyp(sec.hypotheses[0]));
+  if (items.length) el.append(h("ul", {class: "items"}, items));
+  else el.append(h("p", {class: "note"}, sec.empty_note || "Sem registros nas fontes consultadas."));
+  if (sec.key === "history" && b.timeline.length) {
+    el.append(h("div", {class: "subh"}, "Cronologia recente"),
+      h("ol", {class: "tl compact"}, b.timeline.slice(-3).map(e => h("li", null, h("time", {datetime: e.date}, brDate(e.date)),
+        h("div", null, e.text, " ", h("span", {class: "src2"}, `[${e.source}]`))))));
+  }
+  const hidden = sec.facts.length - keyFacts.length + (sec.hypotheses.length > (keyFacts.length ? 0 : 1) ? sec.hypotheses.length : 0);
+  if (hidden > 0 || (sec.key === "history" && b.timeline.length > 3))
+    el.append(h("button", {class: "link", type: "button", onclick: () => switchView("detail")}, "Ver tudo no Detalhado"));
+  return el;
+}
+function renderSummary(r) {
+  const b = r.briefing, a = b.assessment, by = Object.fromEntries(b.sections.map(x => [x.key, x]));
+  const hist = a.historical || {items: [], relevant: false};
+  const concl = h("section", {class: "card concl"},
+    h("p", {class: "eyebrow"}, "1 · Síntese das evidências"),
+    h("p", {class: "concl-text"}, a.recommendation));
+  if ((a.level === "low" || a.level === "unknown") && hist.relevant)
+    concl.append(h("p", {class: "callout"}, h("b", null, "Atenção: "), "a reputação atual é baixa, mas há registros históricos relevantes nas fontes."));
+  const steps = h("section", {class: "card mini wide"},
+    h("header", null, h("h3", null, "Caminhos de investigação")),
+    h("ul", {class: "mini-steps"}, b.next_steps.slice(0, 3).map(st => h("li", null, h("span", {class: "kind"}, st.kind), st.title))),
+    b.next_steps.length > 3 ? h("button", {class: "link", type: "button", onclick: () => switchView("detail")}, `Ver todos (${b.next_steps.length}) e consultas prontas no Detalhado`) : null);
+  return [concl,
+    h("div", {class: "mini-grid"}, ORDER.map((k, i) => miniTopic(by[k], i + 2, r, b)), steps),
+    h("p", {class: "fine"}, "Fato = informação devolvida por uma fonte, sempre com origem e data. Hipótese = inferência do Ghostint, não confirmada. A aba Detalhado traz todas as evidências, dados originais e o resumo executivo.")];
+}
+
 function renderResult(r) {
   STATE.current = r;
   const out = $("#out"); if (!out) return;
@@ -339,6 +383,13 @@ function renderResult(r) {
 
   const scale = h("div", {class: "scale"}, h("i"), h("i"), h("i"), h("i"), h("b"));
   if (r.score != null) $("b", scale).style.left = `${r.score}%`;
+  const menu = h("details", {class: "menu"}, h("summary", {class: "btn ghost"}, "Mais ações ▾"),
+    h("div", {class: "menu-pop"},
+      h("button", {type: "button", onclick: () => investigate(r.ioc, true)}, "Reconsultar agora"),
+      r.id ? h("a", {href: `#/graph/${r.id}`}, "Ver grafo de relações") : null,
+      r.id ? h("a", {href: `#/report/${r.id}`}, "Relatório detalhado") : null,
+      h("a", {href: `/api/history/${r.id}/export?format=md`, download: true}, "Baixar briefing (.md)"),
+      h("a", {href: `/api/history/${r.id}/export?format=json`, download: true}, "Baixar JSON")));
   out.append(h("article", {class: "card"},
     h("div", {class: "ioc-head"}, h("span", {class: "ioc-val"}, r.ioc), tags),
     h("div", {class: "scorebox"},
@@ -353,14 +404,15 @@ function renderResult(r) {
     h("div", {class: "actions"},
       h("button", {class: "btn ghost", onclick: () => copy(r.summary_text)}, "Copiar resumo para ticket"),
       h("button", {class: "btn ghost", onclick: () => copy(r.defanged)}, "Copiar IOC (defang)"),
-      h("button", {class: "btn ghost", onclick: () => investigate(r.ioc, true)}, "Reconsultar agora"),
-      r.id ? h("a", {class: "btn ghost", href: `#/graph/${r.id}`}, "Ver grafo de relações") : null,
-      r.id ? h("a", {class: "btn ghost", href: `#/report/${r.id}`}, "Relatório detalhado") : null,
-      h("a", {class: "btn ghost", href: `/api/history/${r.id}/export?format=md`, download: true}, "Briefing .md"),
-      h("a", {class: "btn ghost", href: `/api/history/${r.id}/export?format=json`, download: true}, "JSON"))));
+      menu)));
 
-  if (r.briefing) out.append(...renderBriefing(r));
-  else out.append(h("section", {class: "card"},
+  if (r.briefing) {
+    const tabs = h("div", {class: "tabs", role: "tablist", "aria-label": "Nível de detalhe"},
+      [["summary", "Resumo", "o essencial"], ["detail", "Detalhado", "todas as evidências"]].map(([k, l, d]) =>
+        h("button", {class: "tab", type: "button", role: "tab", "data-view": k, "aria-selected": String(STATE.view === k), onclick: () => switchView(k, false)}, l, h("small", null, d))));
+    out.append(tabs, h("div", {id: "view", class: "view", role: "tabpanel"}));
+    switchView(STATE.view, false);
+  } else out.append(h("section", {class: "card"},
     h("p", {class: "note"}, "Esta consulta é de uma versão anterior e não tem briefing. Clique em “Reconsultar agora” para gerá-lo."),
     h("p", null, r.recommendation), h("div", {class: "provs"}, r.providers.map(renderProvider))));
 }
@@ -376,7 +428,35 @@ function renderBulk(items) {
     h("table", null, h("thead", null, h("tr", null, ["IOC", "Tipo", "Score", "Nível", "Repetido"].map(t => h("th", null, t)))), tbody)));
 }
 
-/* ---------- página: investigação ---------- */
+/* ---------- IOCs extraídos (de texto colado ou de notícia): o analista escolhe o que consultar ---------- */
+function iocPicker(iocs, note) {
+  const box = h("div", {class: "picker"});
+  if (note) box.append(h("p", {class: "fine"}, note));
+  if (!iocs.length) { box.append(h("p", {class: "muted"}, "Nenhum IOC encontrado neste texto.")); return box; }
+  const rows = iocs.map(x => {
+    const cb = h("input", {type: "checkbox", checked: true, "aria-label": `Selecionar ${x.defanged}`});
+    return {x, cb, el: h("li", null, cb, h("span", {class: "tag"}, x.type), h("span", {class: "mono pv"}, x.value),
+      x.count > 1 ? h("small", {class: "muted"}, `${x.count}×`) : null,
+      h("button", {class: "btn ghost small", type: "button", onclick: () => investigate(x.value)}, "Investigar"))};
+  });
+  const sel = () => rows.filter(r => r.cb.checked).map(r => r.x);
+  const go = h("button", {class: "btn small", type: "button", onclick: () => investigateMany(sel().slice(0, 50).map(x => x.value))});
+  const cp = h("button", {class: "btn ghost small", type: "button", onclick: () => copy(sel().map(x => x.defanged).join("\n"))}, "Copiar selecionados (defang)");
+  const upd = () => { const n = sel().length; go.textContent = `Investigar selecionados (${Math.min(n, 50)})`; go.disabled = !n; cp.disabled = !n; };
+  rows.forEach(r => r.cb.addEventListener("change", upd)); upd();
+  box.append(h("ul", {class: "pick"}, rows.map(r => r.el)), h("div", {class: "actions tight"}, go, cp),
+    h("p", {class: "fine"}, "Extração automática por padrões: revise antes de consultar. Nada foi enviado às fontes de reputação ainda. Domínios de grandes empresas e dos veículos são ignorados."));
+  return box;
+}
+async function investigateMany(vals) {
+  if (!vals.length) return;
+  if (route().def.path !== "") { location.hash = "#/"; await sleep(30); }
+  const ta = $("#q"); if (ta) ta.value = vals.join("\n");
+  await run(vals, false);
+  window.scrollTo({top: 0, behavior: "smooth"});
+}
+
+/* ---------- página: investigação (inicial) ---------- */
 function pageDashboard(page) {
   const ta = h("textarea", {id: "q", rows: "1", spellcheck: "false", autofocus: true, "aria-label": "IOC a investigar",
     placeholder: "Search IP, Hash, Domain or URL…  (um por linha para vários; defang como hxxp e [.] funciona)"});
@@ -390,6 +470,17 @@ function pageDashboard(page) {
   const hq = h("input", {type: "search", id: "hq", placeholder: "Filtrar histórico", "aria-label": "Filtrar histórico"});
   let ht; hq.addEventListener("input", () => { clearTimeout(ht); ht = setTimeout(loadRecent, 250); });
 
+  const exTa = h("textarea", {id: "exq", rows: "5", spellcheck: "false", maxlength: "200000", "aria-label": "Texto para extrair IOCs",
+    placeholder: "Cole um relatório, e-mail ou notícia. O Ghostint lista os IOCs encontrados (hxxp e [.] também funcionam) e você escolhe o que consultar."});
+  const exOut = h("div", {id: "exOut"});
+  const exBtn = h("button", {class: "btn ghost small", type: "button", onclick: async () => {
+    const text = exTa.value.trim(); if (!text) return;
+    exBtn.disabled = true;
+    try { exOut.replaceChildren(iocPicker((await post("/api/extract", {text})).iocs)); }
+    catch (e) { exOut.replaceChildren(h("p", {class: "bad"}, e.message)); }
+    finally { exBtn.disabled = false; }
+  }}, "Extrair IOCs");
+
   page.append(
     h("section", {class: "search"},
       h("div", {class: "search-row"},
@@ -397,16 +488,46 @@ function pageDashboard(page) {
           h("div", {class: "hint"}, h("small", null, "UNIVERSAL IOC SEARCH"), h("kbd", null, "CTRL + K"))),
         go),
       h("div", {class: "opts"}, h("label", null, force, "Ignorar consulta recente (forçar nova)"),
-        h("span", null, "Enter consulta, Shift+Enter nova linha"))),
+        h("span", null, "Enter consulta, Shift+Enter nova linha")),
+      h("details", {class: "extract"}, h("summary", null, "Tenho um texto ou relatório: extrair os IOCs dele"),
+        exTa, h("div", {class: "actions tight"}, exBtn), exOut)),
     h("div", {class: "dash"},
       h("section", {id: "out", "aria-live": "polite"}),
       h("aside", {class: "aside"},
         h("div", null, h("p", {class: "eyebrow"}, "Overview"), h("div", {class: "stats3", id: "stats"})),
         h("div", null, h("p", {class: "eyebrow"}, "Recent investigations"),
           h("div", {class: "hist-tools"}, hq, h("a", {class: "btn ghost small", href: "/api/history.csv", download: true}, "CSV")),
-          h("ul", {class: "recent", id: "recent"})))));
-  if (STATE.current) renderResult(STATE.current); else renderPulse($("#out"));
+          h("ul", {class: "recent", id: "recent"}), h("div", {id: "recentMore"})))));
+  if (STATE.current) renderResult(STATE.current); else renderRadar($("#out"));
   loadRecent(); loadStats();
+}
+const CAT_PRIO = {ransomware: 0, exploit: 1, breach: 2, apt: 3, malware: 4, phishing: 5, ddos: 6, other: 7};
+function topNews(items, n = 3) {
+  const recent = items.filter(x => x.date && Date.now() - Date.parse(x.date) < 3 * 864e5);
+  const pool = (recent.length >= n ? recent : items).slice().sort((a, b) => (CAT_PRIO[a.category] - CAT_PRIO[b.category]) || ((b.date || "") > (a.date || "") ? 1 : -1));
+  const seen = new Set(), pick = [];
+  for (const it of pool) if (!seen.has(it.category) && pick.length < n) { seen.add(it.category); pick.push(it); }
+  for (const it of pool) if (pick.length < n && !pick.includes(it)) pick.push(it);
+  return pick.sort((a, b) => (b.date || "") > (a.date || "") ? 1 : -1);
+}
+/* Faixa discreta na página inicial: só 3 manchetes; o painel completo fica em "Ataques recentes". */
+async function renderRadar(box) {
+  const wrap = h("section", {class: "card radar"}, h("div", {class: "radar-head"},
+    h("p", {class: "eyebrow"}, "Radar · ataques em destaque"), h("a", {href: "#/ataques", class: "link"}, "Ver todos →")));
+  box.replaceChildren(wrap);
+  try {
+    const d = await api("/api/news");
+    if (STATE.current || !box.isConnected) return;
+    wrap.append(h("div", {class: "radar-list"}, topNews(d.items).map(it => {
+      const link = safeUrl(it.link);
+      return h("article", {class: `radar-item cat-${it.category}`},
+        h("span", {class: "ctag"}, it.category_label),
+        h("h3", null, link ? h("a", {href: link, target: "_blank", rel: "noopener noreferrer"}, it.title) : it.title),
+        h("div", {class: "meta"}, join([it.source, it.date ? brDate(it.date) : "sem data", it.iocs && it.iocs.length ? `${it.iocs.length} IOC(s) citado(s)` : null])));
+    })));
+  } catch {
+    wrap.append(h("p", {class: "muted"}, "Radar indisponível agora. A investigação funciona normalmente."));
+  }
 }
 async function submit() {
   const ta = $("#q"); if (!ta) return;
@@ -437,21 +558,26 @@ async function run(lines, force) {
 async function loadRecent() {
   const ul = $("#recent"); if (!ul) return;
   const q = ($("#hq") || {value: ""}).value.trim();
+  const more = $("#recentMore");
   try {
     const rows = await api("/api/history?limit=30" + (q ? "&q=" + encodeURIComponent(q) : ""));
-    ul.replaceChildren();
+    ul.replaceChildren(); more.replaceChildren();
+    ul.classList.toggle("expanded", !!STATE.recentAll);
     if (!rows.length) ul.append(h("li", {class: "empty"}, q ? "Nada encontrado." : "O histórico aparece aqui."));
-    for (const r of rows) {
+    const LIMIT = 5, vis = STATE.recentAll || q ? rows : rows.slice(0, LIMIT);
+    for (const r of vis) {
       ul.append(h("li", {tabindex: "0", onclick: () => openLookup(r.id), onkeydown: e => { if (e.key === "Enter") openLookup(r.id); }},
         h("span", {class: "ico", "aria-hidden": "true"}, TYPE_CODE[r.ioc_type] || "?"),
         h("div", {class: "min0"}, h("div", {class: "v", title: r.ioc}, r.ioc), h("div", {class: "w"}, `${r.ioc_type} · ${brDate(r.created_at)}`)),
-        h("div", {class: "vcol"}, h("span", {class: `verdict c-${r.level}`}, VERDICT_LEVEL[r.level] || r.level),
-          r.confidence ? h("small", null, "confiança ", confBadge(r.confidence)) : null),
+        h("span", {class: `verdict c-${r.level}`, title: `${VERDICT_LEVEL[r.level] || r.level}${r.confidence ? ", confiança " + r.confidence : ""}`}, LEVEL[r.level] || r.level),
         h("button", {class: "x", title: "Apagar do histórico", "aria-label": "Apagar do histórico", onclick: async e => {
           e.stopPropagation();
           if (confirm("Apagar esta consulta do histórico?")) { await api(`/api/history/${r.id}`, {method: "DELETE"}); loadRecent(); loadStats(); }
         }}, "×")));
     }
+    if (!q && rows.length > LIMIT)
+      more.append(h("button", {class: "link", type: "button", onclick: () => { STATE.recentAll = !STATE.recentAll; loadRecent(); }},
+        STATE.recentAll ? "Mostrar só as 5 mais recentes" : `Ver anteriores (${rows.length - LIMIT})`));
   } catch { /* offline: o status do topo já avisa */ }
 }
 async function openLookup(id) {
@@ -467,7 +593,7 @@ async function loadStats() {
     const total = STATE.providers.filter(p => p.enabled).length;
     box.replaceChildren(
       h("div", {class: "stat q"}, h("span", null, "Consultas"), h("b", null, st.total)),
-      h("div", {class: "stat m"}, h("span", null, "Maliciosas"), h("b", null, bad)),
+      h("div", {class: "stat m"}, h("span", null, "Sinais fortes"), h("b", null, bad)),
       h("div", {class: "stat p"}, h("span", null, "Fontes disponíveis"), h("b", null, String(ready).padStart(2, "0"), h("small", null, ` /${String(total).padStart(2, "0")}`))));
     $("div.stat.p", box).title = `${ready} de ${total} fontes integradas estão prontas para consulta. Não é o número de fontes que retornaram dados numa investigação.`;
   } catch { /* ignore */ }
@@ -741,19 +867,20 @@ async function pageSources(page) {
     })));
 }
 
-/* ---------- painel de ameaças (página inicial) ---------- */
+/* ---------- página: ataques recentes (painel completo) ---------- */
 const stamp = iso => iso ? `atualizado em ${brDate(iso)}` : "";
+function pageAtaques(page) { renderPulse(page); }
 async function renderPulse(box, refresh = false) {
   box.replaceChildren(h("div", {class: "card empty"}, "Carregando o painel de ameaças…"));
   let d;
   try { d = await api("/api/news" + (refresh ? "?refresh=1" : "")); }
   catch (e) {
-    if (STATE.current || !box.isConnected) return;
+    if (!box.isConnected) return;
     box.replaceChildren(h("div", {class: "card empty"}, h("p", null, h("b", null, "Painel de ameaças indisponível.")), h("p", {class: "muted"}, e.message),
-      h("p", {class: "muted"}, "Você ainda pode investigar IOCs normalmente pela busca acima.")));
+      h("p", {class: "muted"}, "Você ainda pode investigar IOCs normalmente na página Investigação.")));
     return;
   }
-  if (STATE.current || !box.isConnected) return;
+  if (!box.isConnected) return;
   const okSrc = d.sources.filter(x => x.ok).length;
   let filter = null, shown = 12;
   const list = h("div", {class: "news-grid"}), more = h("button", {class: "btn ghost", onclick: () => { shown += 12; draw(); }}, "Mostrar mais");
@@ -769,6 +896,7 @@ async function renderPulse(box, refresh = false) {
   const days = [...Array(14)].map((_, i) => { const k = new Date(Date.now() - (13 - i) * 864e5).toISOString().slice(0, 10); return [k, d.per_day[k] || 0]; });
   const maxd = Math.max(1, ...days.map(x => x[1]));
   const last24 = d.items.filter(x => x.date && Date.now() - Date.parse(x.date) < 864e5).length;
+  const withIocs = d.items.filter(x => x.iocs && x.iocs.length).length;
   box.replaceChildren(h("section", {class: "pulse"},
     h("div", {class: "pulse-head"},
       h("div", null, h("p", {class: "eyebrow"}, "Threat pulse"), h("h2", null, "Últimos ataques cibernéticos relevantes no planeta"),
@@ -777,7 +905,7 @@ async function renderPulse(box, refresh = false) {
     h("div", {class: "stats3 wide"},
       h("div", {class: "stat q"}, h("span", null, "Notícias selecionadas"), h("b", null, d.items.length)),
       h("div", {class: "stat m"}, h("span", null, "Últimas 24 horas"), h("b", null, last24)),
-      h("div", {class: "stat p"}, h("span", null, "Veículos que responderam"), h("b", null, okSrc, h("small", null, ` /${d.sources.length}`)))),
+      h("div", {class: "stat p"}, h("span", null, "Citam IOCs na manchete"), h("b", null, withIocs))),
     h("div", {class: "pulse-charts"},
       h("div", {class: "card"}, h("p", {class: "eyebrow"}, "Atividade por dia, últimos 14 dias"),
         h("div", {class: "daybars", role: "img", "aria-label": "Notícias de incidentes por dia"}, days.map(([k, n]) =>
@@ -785,17 +913,32 @@ async function renderPulse(box, refresh = false) {
       h("div", {class: "card"}, h("p", {class: "eyebrow"}, "Por categoria (clique para filtrar)"), catBox)),
     list, h("div", {class: "actions"}, more),
     h("p", {class: "fine"}, "Manchetes de veículos de terceiros, escolhidas e etiquetadas automaticamente por palavras-chave. Não são fatos verificados pelo Ghostint: confirme na fonte. ",
+      `${okSrc} de ${d.sources.length} veículos responderam. `,
       d.dropped ? `${d.dropped} itens foram descartados por não parecerem incidentes. ` : "",
       d.sources.filter(x => !x.ok).length ? `Sem resposta: ${d.sources.filter(x => !x.ok).map(x => x.name).join(", ")}.` : "")));
   draw();
 }
 function newsCard(it) {
   const link = safeUrl(it.link);
+  const slot = h("div", {class: "news-article"});
+  const btn = h("button", {class: "btn ghost small", type: "button", title: "Baixa o texto do artigo no veículo (nenhum IOC é consultado) e lista os indicadores citados"}, "Ler artigo e extrair IOCs");
+  btn.addEventListener("click", async () => {
+    btn.disabled = true; btn.textContent = "Lendo o artigo…";
+    try {
+      const r = await api(`/api/news/${it.id}/iocs`);
+      slot.replaceChildren(iocPicker(r.iocs, `Lidos ${r.chars.toLocaleString("pt-BR")} caracteres do artigo em ${r.source}.`));
+      btn.remove();
+    } catch (e) { slot.replaceChildren(h("p", {class: "bad"}, e.message)); btn.disabled = false; btn.textContent = "Tentar de novo"; }
+  });
+  const iocs = it.iocs || [];
   return h("article", {class: `news cat-${it.category}`},
     h("span", {class: "ctag"}, it.category_label),
     h("h3", null, link ? h("a", {href: link, target: "_blank", rel: "noopener noreferrer"}, it.title) : it.title),
     it.summary ? h("p", null, it.summary) : null,
-    h("div", {class: "meta"}, join([it.source, it.date ? `${brDate(it.date)}` : "sem data"])));
+    iocs.length ? h("div", {class: "news-iocs"}, h("small", null, "IOCs na manchete: "), iocs.slice(0, 4).map(x =>
+      h("button", {class: "pivot", type: "button", title: "Investigar este IOC", onclick: () => investigate(x.value)}, x.value))) : null,
+    h("div", {class: "meta"}, join([it.source, it.date ? `${brDate(it.date)}` : "sem data"])),
+    it.id ? h("div", {class: "actions tight"}, btn) : null, slot);
 }
 
 /* ---------- página: últimas CVEs ---------- */
@@ -892,7 +1035,7 @@ async function pageReport(page, arg) {
       ["Sinais históricos", a.historical.relevant ? "relevantes" : a.historical.items.length ? "pontuais" : "nenhum"],
       ["Consultas anteriores do mesmo IOC", (r.repeat && r.repeat.count) ? `${r.repeat.count}, primeira em ${brDate(r.repeat.first_seen)}` : "nenhuma"]]),
     sec(`1. ${a.title || "Ghostint Intelligence Assessment"}`,
-      h("p", null, h("b", null, "Recomendação: "), a.recommendation),
+      h("p", null, h("b", null, "Síntese das fontes: "), a.recommendation),
       a.historical.items.length ? [h("h3", null, "Sinais históricos"), h("ul", {class: "rl"}, a.historical.items.map(x => h("li", null, x.text, " ", h("em", null, `${x.source}${x.date ? ", " + brDate(x.date, false) : ""}`))))] : h("p", null, "Nenhum registro histórico encontrado nas fontes consultadas."),
       h("h3", null, "Base da confiança"), h("ul", {class: "rl"}, a.confidence_factors.map(x => h("li", null, (x.ok ? "[ok] " : "[atenção] ") + x.text))),
       h("h3", null, "Cálculo da reputação"), a.breakdown.length ? T(["Fonte", "Risco", "Peso"], a.breakdown.map(x => [x.provider, x.risk, x.weight])) : h("p", null, "Nenhuma fonte opinou."),
@@ -905,7 +1048,7 @@ async function pageReport(page, arg) {
     g.edges.length ? sec("Relações entre indicadores", T(["De", "Relação", "Para", "Fonte", "Data"], g.edges.map(e => [names[e.a] || e.a, e.label, names[e.b] || e.b, e.sources.join(", "), e.date ? brDate(e.date) : ""]))) : null,
     sec("Dados originais por fonte", T(["Fonte", "Status", "Resultado"], r.providers.filter(p => p.status !== "skipped").map(p =>
       [p.provider, p.verdict ? VERDICT[p.verdict] : (STATUS[p.status] || p.status), p.error || D(Object.entries(p.summary || {}).map(([k, v]) => `${k}: ${v}`).join("; "))]))),
-    sec("Próximos passos sugeridos", h("ul", {class: "rl"}, b.next_steps.map(st => h("li", null, h("b", null, `[${st.priority}] ${st.title}. `), st.detail,
+    sec("Caminhos de investigação", h("ul", {class: "rl"}, b.next_steps.map(st => h("li", null, h("b", null, `${st.title}. `), st.detail,
       (st.queries || []).map(q => h("pre", null, `// ${q.label} (${q.language})\n${q.text}`))))) ),
     sec("Resumo executivo", (b.executive_summary_safe || b.executive_summary).map(p => h("p", null, p)))));
 }
@@ -923,6 +1066,7 @@ async function boot() {
       setTimeout(() => { const q = $("#q"); if (q) { q.focus(); q.select(); } }, 30);
     }
   });
+  document.addEventListener("click", e => $$("details.menu[open]").forEach(d => { if (!d.contains(e.target)) d.open = false; }));
   window.addEventListener("hashchange", go);
 
   const st = $("#status");

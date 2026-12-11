@@ -20,11 +20,12 @@ NOISY = {"OTX"}
 LEVELS = [(80, "critical"), (50, "high"), (20, "medium"), (0, "low")]
 
 RECOMMENDATIONS = {
-    "critical": "Tratar como malicioso confirmado: bloquear (firewall/proxy/EDR), buscar nos logs (SIEM/EDR) quais hosts se comunicaram com o IOC e abrir incidente.",
-    "high": "Alta probabilidade de ser malicioso: bloquear preventivamente e buscar ocorrências nos logs dos últimos 30 dias.",
-    "medium": "Suspeito: correlacionar com o contexto interno (host, usuário, horário, frequência), monitorar e bloquear se surgirem outros indícios.",
-    "low": "Sem indícios relevantes nas fontes consultadas. Baixo risco não significa seguro: se o alerta persistir, investigue o comportamento do host.",
-    "unknown": "Dados insuficientes. Configure as chaves de API, tente novamente ou consulte outras fontes.",
+    # Descrevem o que as fontes reportam. Nenhuma frase aqui manda bloquear, encerrar ou escalar: a decisão é do analista.
+    "critical": "As fontes consultadas reportam sinais fortes associados a este indicador. Este resumo descreve o que foi encontrado; interpretar o caso e decidir o que fazer cabe ao analista, com o contexto que só ele tem.",
+    "high": "As fontes consultadas reportam sinais relevantes associados a este indicador. Este resumo descreve o que foi encontrado; interpretar o caso e decidir o que fazer cabe ao analista.",
+    "medium": "As fontes consultadas reportam sinais parciais ou divergentes sobre este indicador. O contexto do caso (host, usuário, horário, frequência) pesa na interpretação, que cabe ao analista.",
+    "low": "As fontes consultadas não reportam sinais relevantes sobre este indicador. Ausência de sinais não prova que ele seja benigno, e a interpretação cabe ao analista.",
+    "unknown": "As fontes consultadas não trouxeram dados suficientes para descrever este indicador.",
 }
 
 

@@ -1,4 +1,4 @@
-"""Resumo para ticket: texto corrido, em português, para encerrar ou encaminhar um alerta.
+"""Resumo para ticket: texto corrido, em português, para anexar ao ticket de um alerta.
 
 Regra de formatação pedida: sem travessões e sem símbolos. O único trecho com símbolos é o IOC
 em formato defanged, que precisa continuar neutralizado para não virar link clicável.
@@ -81,16 +81,16 @@ def build(r: dict, now: datetime = None) -> str:
 
     level = r["level"]
     if level in ("critical", "high"):
-        concl = ("Com base nas evidências, a recomendação é tratar o indicador como malicioso, bloquear e buscar nos registros do ambiente "
-                 "quais máquinas e usuários se comunicaram com ele, abrindo incidente caso haja ocorrências.")
+        concl = ("Com base nas evidências coletadas, as fontes consultadas reportam sinais relevantes associados ao indicador. "
+                 "A interpretação e as ações a tomar ficam a cargo do analista, de acordo com o contexto do caso.")
     elif level == "medium":
-        concl = ("Com base nas evidências, o indicador é suspeito. A recomendação é correlacionar com o contexto interno, como máquina, usuário, "
-                 "horário e frequência, antes do encerramento, e bloquear caso surjam outros indícios.")
+        concl = ("Com base nas evidências coletadas, as fontes reportam sinais parciais ou divergentes sobre o indicador. "
+                 "O contexto interno, como máquina, usuário, horário e frequência, pesa na interpretação, que cabe ao analista.")
     elif level == "low":
-        concl = ("Com base nas evidências, não há indícios relevantes de atividade maliciosa associada ao indicador no momento da consulta, "
-                 "e o alerta pode ser encerrado desde que o contexto local seja consistente com atividade legítima.")
+        concl = ("Com base nas evidências coletadas, as fontes consultadas não reportam sinais relevantes associados ao indicador no momento "
+                 "da consulta. Isso não prova que ele seja benigno, e a interpretação cabe ao analista.")
     else:
-        concl = "Os dados são insuficientes para concluir. A recomendação é repetir a consulta ou consultar outras fontes antes de encerrar o alerta."
+        concl = "As fontes consultadas não trouxeram dados suficientes para descrever o indicador."
     paras.append(concl)
 
     lim = []

@@ -19,3 +19,4 @@ Se o Windows avisar "O Windows protegeu seu computador", clique em **Mais inform
 - **O contador de fontes não subiu depois de colocar as chaves:** o `.env` precisa estar na mesma pasta do `.exe`, e o programa precisa ser reaberto depois de salvar.
 - **Nunca compartilhe seu `.env`**, ele contém suas chaves.
 
+Atualmente na versão V1.5, com V1.6 em desenvolvimento/BETA. 
